@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::*;
 
@@ -156,16 +156,20 @@ fn many_new_ids_are_quick() {
         &undo,
     );
 
+    // Against the scan of the whole journal, timed here for one id in a hundred, so that a slow or
+    // busy machine slows both.
+    let start = Instant::now();
+    for s in (N..2 * N).step_by(100) {
+        assert_eq!(by_looking_through_all(&view, cur_nodes[s].id, Some(s)), None);
+    }
+    let scanning = start.elapsed() * 100;
     let start = Instant::now();
     for s in N..2 * N {
         assert_eq!(view.old_slot_by_id(cur_nodes[s].id, Some(s)), None);
     }
     let took = start.elapsed();
 
-    assert!(
-        took < Duration::from_millis(100),
-        "{N} lookups took {took:?}"
-    );
+    assert!(took * 20 < scanning, "{N} lookups took {took:?}, scanning for them {scanning:?}");
     assert!(scratch.heap_bytes() > tables, "the id index is counted");
     scratch.reset(&undo);
     assert_eq!(

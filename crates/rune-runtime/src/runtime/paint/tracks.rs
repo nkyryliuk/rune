@@ -74,7 +74,8 @@ impl Finder {
         )
     }
 
-    /// Resolves `id` in a pre-commit [`types::OldTreeView`] without building a map.
+    /// Resolves `id` in a pre-commit [`types::OldTreeView`], with no index of its own: the view
+    /// indexes its ids itself past a few entries ([`types::OldTreeView::old_slot_by_id`]).
     #[inline]
     #[doc(hidden)] pub fn find_old(
         &mut self,

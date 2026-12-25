@@ -540,6 +540,10 @@ impl<'a> OldTreeView<'a> {
     /// place), then the first of `undo.removed`, `undo.updated_nodes` and `undo.parked_staged`
     /// that held it. Past [`ID_SCAN_MAX`] entries these are indexed once per pass, so a commit
     /// that asks for many ids is not quadratic in its size.
+    ///
+    /// No id may be looked up once the pass has started retiring removed nodes
+    /// (`commit/apply/exits/retire.rs`), which takes them out of the undo journal and leaves
+    /// tombstones: the index would still name them.
     #[inline]
     #[doc(hidden)]
     pub fn old_slot_by_id(&self, id: NodeId, cur_hint: Option<NodeSlot>) -> Option<NodeSlot> {
