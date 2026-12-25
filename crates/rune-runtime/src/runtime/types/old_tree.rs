@@ -5,6 +5,7 @@
 //! `O(|undo| + |inserted|)` time and resets only touched slots in `O(|undo|)` time so steady-state
 //! commits avoid cloning `TreeState` or clearing `O(slot_cap)` tables.
 
+use std::cell::OnceCell;
 use std::iter::FusedIterator;
 
 use super::topo::decode;
@@ -17,6 +18,8 @@ const INDEX_MASK: u32 = !REMOVED_TAG;
 const EXIT_UNTOUCHED: u8 = 2;
 const SCRATCH_TRIM_FLOOR: usize = 64;
 const OVERRIDE_TRIM_FLOOR: usize = 16;
+/// Up to this many searched entries an id lookup scans them; above it, it indexes them once.
+const ID_SCAN_MAX: usize = 32;
 
 /// Reusable scratch tables indexing [`CommitUndo`] entries for [`OldTreeView`].
 #[derive(Default)]
@@ -31,6 +34,8 @@ pub struct OldTreeScratch {
     inserted_gen: u32,
     parked_stamp: Vec<u32>,
     parked_gen: u32,
+    /// Pre-commit id to slot, built by the first lookup that needs it and dropped with the pass.
+    by_id: OnceCell<HashMap<NodeId, NodeSlot>>,
     #[cfg(debug_assertions)]
     populated: bool,
 }
@@ -44,6 +49,7 @@ impl OldTreeScratch {
     pub fn populate(&mut self, cur_slot_len: usize, undo: &CommitUndo, inserted: &[NodeSlot]) {
         #[cfg(debug_assertions)]
         debug_assert!(!self.populated, "OldTreeScratch::populate called without reset");
+        self.by_id.take();
         let saved_len = if undo.saved_valid { undo.saved_slot_len } else { 0 };
         let cap = cur_slot_len.max(saved_len);
         let has_rem = !undo.removed.is_empty();
@@ -191,7 +197,7 @@ impl OldTreeScratch {
     }
 
     /// Clears only the slots written during [`Self::populate`] in `O(|undo|)` time while retaining
-    /// backing capacities for reuse across commits.
+    /// backing capacities for reuse across commits. The id index is dropped, not retained.
     #[doc(hidden)]
     pub fn reset(&mut self, undo: &CommitUndo) {
         for (s, _) in &undo.updated_nodes {
@@ -232,13 +238,14 @@ impl OldTreeScratch {
         if !self.undo_overrides.is_empty() {
             self.undo_overrides.clear();
         }
+        self.by_id.take();
         #[cfg(debug_assertions)]
         {
             self.populated = false;
         }
     }
 
-    /// Retained heap capacity in bytes across all index arrays and the override map.
+    /// Retained heap capacity in bytes across all index arrays and both maps.
     #[inline]
     #[doc(hidden)]
     pub fn heap_bytes(&self) -> usize {
@@ -254,6 +261,9 @@ impl OldTreeScratch {
                 .capacity()
                 .saturating_mul(size_of::<(NodeId, Option<MRect>)>().saturating_add(1)),
         )
+        .saturating_add(self.by_id.get().map_or(0, |ids| {
+            ids.capacity().saturating_mul(size_of::<(NodeId, NodeSlot)>().saturating_add(1))
+        }))
     }
 
     /// Drops and shrinks backing storage after an idle rest when no view is active.
@@ -270,6 +280,7 @@ impl OldTreeScratch {
         self.parked_stamp.clear();
         self.parked_gen = 0;
         self.undo_overrides.clear();
+        self.by_id.take();
         shrink_vec(&mut self.undo_node_idx, SCRATCH_TRIM_FLOOR);
         shrink_vec(&mut self.undo_topo_idx, SCRATCH_TRIM_FLOOR);
         shrink_vec(&mut self.undo_origin_idx, SCRATCH_TRIM_FLOOR);
@@ -526,7 +537,9 @@ impl<'a> OldTreeView<'a> {
     }
 
     /// Resolves `id` to its pre-commit slot using `cur_hint` first (O(1) when `id` stayed in
-    /// place), falling back to scanning `undo.removed` and `undo.updated_nodes`.
+    /// place), then the first of `undo.removed`, `undo.updated_nodes` and `undo.parked_staged`
+    /// that held it. Past [`ID_SCAN_MAX`] entries these are indexed once per pass, so a commit
+    /// that asks for many ids is not quadratic in its size.
     #[inline]
     #[doc(hidden)]
     pub fn old_slot_by_id(&self, id: NodeId, cur_hint: Option<NodeSlot>) -> Option<NodeSlot> {
@@ -535,22 +548,36 @@ impl<'a> OldTreeView<'a> {
         {
             return Some(s);
         }
-        for (s, _, _, _, _) in &self.undo.removed {
-            if self.old_node(*s).is_some_and(|n| n.id == id) {
-                return Some(*s);
+        let undo = self.undo;
+        let entries = undo.removed.len() + undo.updated_nodes.len() + undo.parked_staged.len();
+        if entries > ID_SCAN_MAX {
+            return self.scratch.by_id.get_or_init(|| self.index_old_ids(entries)).get(&id).copied();
+        }
+        self.searched_slots().find(|&s| self.old_node(s).is_some_and(|n| n.id == id))
+    }
+
+    /// Slots of the undo entries an id is searched in, in order of precedence.
+    #[inline]
+    fn searched_slots(&self) -> impl Iterator<Item = NodeSlot> + use<'a> {
+        let undo = self.undo;
+        undo.removed
+            .iter()
+            .map(|e| e.0)
+            .chain(undo.updated_nodes.iter().map(|e| e.0))
+            .chain(undo.parked_staged.iter().copied())
+    }
+
+    /// Indexes [`Self::searched_slots`] by pre-commit id; the first slot of an id stays.
+    #[cold]
+    #[inline(never)]
+    fn index_old_ids(&self, entries: usize) -> HashMap<NodeId, NodeSlot> {
+        let mut ids = HashMap::with_capacity_and_hasher(entries, Default::default());
+        for s in self.searched_slots() {
+            if let Some(n) = self.old_node(s) {
+                ids.entry(n.id).or_insert(s);
             }
         }
-        for (s, _) in &self.undo.updated_nodes {
-            if self.old_node(*s).is_some_and(|n| n.id == id) {
-                return Some(*s);
-            }
-        }
-        for &s in &self.undo.parked_staged {
-            if self.old_node(s).is_some_and(|n| n.id == id) {
-                return Some(s);
-            }
-        }
-        None
+        ids
     }
 
     /// Searches removed, updated, and staged-parked pre-commit entries for the first slot whose
@@ -726,3 +753,7 @@ mod tests {
         scratch.trim();
     }
 }
+
+#[cfg(test)]
+#[path = "old_tree_tests.rs"]
+mod lookup_tests;
