@@ -1,0 +1,1 @@
+- A discarded measurement no longer forgets subtrees that are parked for reuse when the tree has grown past what the list of parked slots covers. A debug build could then panic with "has non-empty topo", and a release build kept the slots reserved.

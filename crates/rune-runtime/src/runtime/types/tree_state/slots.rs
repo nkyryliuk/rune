@@ -51,12 +51,14 @@ pub(super) fn set_parked_bit(bits: &mut Vec<u64>, slot: NodeSlot, on: bool) {
 }
 
 #[inline(always)]
-pub(crate) fn mask_tail_bits(alive: &mut [u64], slot_len: usize) {
+pub(crate) fn mask_tail_bits(bits: &mut [u64], slot_len: usize) {
+    // The word that holds `slot_len`, not the last one: a lazily grown list such as `parked_bits`
+    // can end before it, and every bit it has then stands for a slot below `slot_len`.
     let rem = slot_len & 63;
     if rem != 0
-        && let Some(last) = alive.last_mut()
+        && let Some(tail) = bits.get_mut(slot_len >> 6)
     {
-        *last &= (1u64 << rem) - 1;
+        *tail &= (1u64 << rem) - 1;
     }
 }
 
