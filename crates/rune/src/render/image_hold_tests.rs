@@ -175,3 +175,96 @@ fn a_hold_brings_an_image_to_every_device_and_ends_with_the_device() {
     assert!(keys.iter().all(|key| !image.is_resident_on(*key)), "a hold must not keep the texture of a device that is gone");
     drop((hold, late));
 }
+
+/// Distinct small images, in a view where each is on screen.
+fn many(cache: &ImageCache, n: usize) -> (Vec<Image>, Runtime<Vec<Image>>) {
+    let images: Vec<Image> = (0..n).map(|i| cache.rgba(8, 8, [(i % 251) as u8, (i / 251) as u8, 7, 255].repeat(64))).collect();
+    for image in &images {
+        assert_eq!(image.wait(), Ok([8, 8]));
+    }
+    let rt = Runtime::new(
+        images.clone(),
+        |images, _| row().size(1200.0, 2.0).children(images.iter().map(|image| el().size(2.0, 2.0).pixels(image.pixels()))),
+        (1200.0, 2.0),
+        Env::new(true, 1.0),
+    );
+    (images, rt)
+}
+
+#[test]
+fn dropping_many_holds_does_not_pass_over_the_list_for_each() {
+    const MANY: usize = 300;
+    let _serial = lock_gpu_image_test_exclusive();
+    let Some(gpu) = Gpu::test_headless() else { return };
+    let key = gpu.device_key().as_u64();
+    let cache = ImageCache::new(Arc::new(|| {}));
+    let (images, mut rt) = many(&cache, MANY);
+    let holds = hold_all(&images);
+    rune_render_core::set_resident_budget_for_test(key, 1000, u64::MAX);
+    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+    renderer.attach_gpu(&gpu);
+    rt.images.set_gpu_device_key(Some(key));
+    let target = Offscreen::with_format(&gpu.device, 1200, 2, OFFSCREEN_FORMAT);
+    rt.frame(0.0);
+    renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+
+    // On screen: nothing can be let go, so there is nothing to look for.
+    let before = rune_render_core::unpin_visits_for_test(key);
+    drop(holds);
+    assert_eq!(rune_render_core::unpin_visits_for_test(key) - before, 0);
+    rune_render_core::set_resident_budget_for_test(key, 0, 0);
+    assert_eq!(resident(&images, key), MANY, "what is on screen stays by itself");
+
+    // Off screen: let go together, in one pass.
+    drop(rt);
+    rune_render_core::set_resident_budget_for_test(key, 1000, u64::MAX);
+    let holds = hold_all(&images);
+    let before = rune_render_core::unpin_visits_for_test(key);
+    ImageHold::release(holds);
+    let visits = rune_render_core::unpin_visits_for_test(key) - before;
+    assert!(visits > 0 && visits <= MANY as u64, "one pass, not one for each: {visits}");
+
+    // And gone at once where they do not fit.
+    let holds = hold_all(&images);
+    rune_render_core::set_resident_budget_for_test(key, 5, u64::MAX);
+    assert_eq!(resident(&images, key), MANY);
+    ImageHold::release(holds);
+    assert_eq!(resident(&images, key), 5);
+}
+
+#[test]
+fn holds_dropped_on_another_thread_while_uploading_leave_the_budget_whole() {
+    let _serial = lock_gpu_image_test_exclusive();
+    let Some(gpu) = Gpu::test_headless() else { return };
+    let key = gpu.device_key().as_u64();
+    let cache = ImageCache::new(Arc::new(|| {}));
+    let images = images(&cache);
+    for _ in 0..5 {
+        let kept = images[0].hold();
+        let holds: Vec<ImageHold> = images.iter().map(Image::hold).collect();
+        std::thread::spawn(move || holds.into_iter().for_each(drop)).join().expect("dropping must not panic");
+        assert!(wait_until(|| kept.is_resident()));
+        // Whatever was still on its way comes, and pushes out what nothing holds.
+        assert!(wait_until(|| resident(&images, key) <= FIT), "{} stay, {FIT} fit", resident(&images, key));
+        assert!(kept.is_resident());
+    }
+}
+
+#[test]
+fn held_images_come_to_the_device_that_replaces_one() {
+    let _serial = lock_gpu_image_test_exclusive();
+    let Some(old) = Gpu::test_headless() else { return };
+    let gone = old.device_key().as_u64();
+    let cache = ImageCache::new(Arc::new(|| {}));
+    let images = images(&cache);
+    let holds = hold_all(&images);
+    drop(old);
+    assert_eq!(resident(&images, gone), 0);
+
+    let Some(new) = Gpu::test_headless() else { return };
+    let key = new.device_key().as_u64();
+    assert!(wait_until(|| holds.iter().filter(|hold| !hold.is_resident()).count() == 0));
+    assert_eq!(resident(&images, key), COUNT);
+    drop(holds);
+    assert_eq!(resident(&images, key), FIT);
+}

@@ -440,9 +440,13 @@ pub(crate) mod image {
     use crate::{ColorGamut, CopyPixels, FrameRgba, ImageError, ImageId, Pixels};
 
     #[must_use = "the image is let go when the hold is dropped"]
+    #[derive(Debug)]
     pub struct ImageHold;
 
     impl ImageHold {
+        #[inline]
+        pub fn release(_holds: impl IntoIterator<Item = ImageHold>) {}
+
         #[inline]
         pub fn is_resident(&self) -> bool {
             false

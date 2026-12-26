@@ -421,7 +421,7 @@ pub use upload::{DrawChunkRef, UploadPrefixProof};
 #[cfg(all(any(test, feature = "test-hooks"), not(target_arch = "wasm32")))]
 pub use upload::worker::{
     clear_half_write_hook, evict_all_resident, install_half_write_hook,
-    set_resident_budget_for_test,
+    set_resident_budget_for_test, unpin_visits_for_test,
 };
 #[cfg(any(test, feature = "test-hooks"))]
 pub use upload::worker::{ImageUploadThreadCounters, take_image_upload_thread_counters};

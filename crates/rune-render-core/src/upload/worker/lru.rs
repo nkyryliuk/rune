@@ -437,6 +437,10 @@ impl ImageUploadWorker {
             if st.closed {
                 return;
             }
+            #[cfg(any(test, feature = "test-hooks"))]
+            {
+                st.unpin_visits += st.lru.len() as u64;
+            }
             if slots.len() <= 16 {
                 touch_matching_locked(&mut st, now, |s| slots.iter().any(|u| Arc::ptr_eq(s, u)));
             } else {

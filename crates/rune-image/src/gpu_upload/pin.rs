@@ -86,7 +86,8 @@ impl GpuResidentSlot {
         self.has_pins.store(true, Ordering::Release);
     }
 
-    /// Ends one hold. Returns the devices with a texture when it was the last one.
+    /// Ends one hold. When it was the last one, returns the devices whose texture may now go: those
+    /// with one that no atlas pins. An atlas sends its own notification when it unpins.
     pub(crate) fn release_hold(&self) -> Vec<u64> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.holds = inner.holds.saturating_sub(1);
@@ -94,7 +95,8 @@ impl GpuResidentSlot {
         if inner.holds > 0 {
             return Vec::new();
         }
-        inner.entries.iter().map(|e| e.device_key).collect()
+        let is_shown = |key: u64| inner.pins.iter().any(|&(k, n)| k == key && n > 0);
+        inner.entries.iter().map(|e| e.device_key).filter(|&key| !is_shown(key)).collect()
     }
 
     /// Lock-free hint indicating whether any device currently holds a pin on this slot.

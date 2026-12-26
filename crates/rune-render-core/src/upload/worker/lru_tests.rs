@@ -87,6 +87,7 @@ fn make_registered_worker(
         lost: Arc::new(AtomicBool::new(false)),
         tail_pool: DeviceTailPool::new(device_key, 4096),
         state: Mutex::new(WorkerState {
+            unpin_visits: 0,
             closed: false,
             active_workers: 0,
             queue: UploadJobQueue::default(),

@@ -202,6 +202,9 @@ struct WorkerState {
     resident_bytes: u64,
     max_entries: usize,
     max_bytes: u64,
+    /// Records passed over to refresh and trim after unpins.
+    #[cfg(any(test, feature = "test-hooks"))]
+    unpin_visits: u64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -297,6 +300,14 @@ pub fn set_resident_budget_for_test(device_key: u64, max_entries: usize, max_byt
         }
         worker.evict_over_budget(None);
     }
+}
+
+/// Test hook: how many records `device_key` has passed over to refresh and trim after unpins.
+#[cfg(all(any(test, feature = "test-hooks"), not(target_arch = "wasm32")))]
+pub fn unpin_visits_for_test(device_key: u64) -> u64 {
+    let reg = WORKER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    let worker = reg.iter().find_map(|(_, w)| w.upgrade().filter(|u| u.device_key == device_key));
+    worker.map_or(0, |w| w.state.lock().unwrap_or_else(|e| e.into_inner()).unpin_visits)
 }
 
 /// Test hook: evicts every currently resident off-thread GPU texture on `device_key`.
@@ -665,6 +676,8 @@ pub(super) fn create_worker_locked(
             resident_bytes: 0,
             max_entries: DEFAULT_MAX_RESIDENT_ENTRIES,
             max_bytes: DEFAULT_MAX_RESIDENT_BYTES,
+            #[cfg(any(test, feature = "test-hooks"))]
+            unpin_visits: 0,
         }),
         done_cvar: Condvar::new(),
     });

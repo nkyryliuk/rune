@@ -625,6 +625,7 @@ fn touch_active_and_evict_stale_retain_active_and_drop_expired_with_empty_keep_s
         lost: Arc::new(AtomicBool::new(false)),
         tail_pool: crate::upload::tail_pool::DeviceTailPool::new(DEV_KEY, 4096),
         state: Mutex::new(super::WorkerState {
+            unpin_visits: 0,
             closed: false,
             active_workers: 0,
             queue: UploadJobQueue::default(),
