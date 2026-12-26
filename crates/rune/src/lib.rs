@@ -496,6 +496,8 @@ pub use image::HeifError;
 #[cfg(feature = "full-runtime")]
 pub use image::Image;
 #[cfg(feature = "full-runtime")]
+pub use image::ImageHold;
+#[cfg(feature = "full-runtime")]
 pub use image::ImageCache;
 #[cfg(feature = "full-runtime")]
 pub use image::ImageError;

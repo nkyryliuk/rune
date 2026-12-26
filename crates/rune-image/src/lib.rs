@@ -372,7 +372,7 @@ pub use gpu_upload::test_scope::{
     ScopeGuard as GpuBudgetTestScopeGuard, enter as enter_gpu_budget_test_scope,
 };
 pub use heif::{HeifError, heif_available, heif_release};
-pub use image::Image;
+pub use image::{Image, ImageHold};
 pub use jpeg_encode::encode_jpeg_rgb8;
 pub use limits::ImageLimits;
 pub use lottie::{Lottie, LottieCache, LottieCacheConfig, LottieCacheStats, LottieId, LottieStatus, LottieUrlPolicy};

@@ -75,6 +75,9 @@ pub mod render {
     #[cfg(all(test, not(target_arch = "wasm32")))]
     #[path = "image_upload_offthread_tests.rs"]
     pub(crate) mod image_upload_offthread_tests;
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[path = "image_hold_tests.rs"]
+    mod image_hold_tests;
     #[cfg(all(test, feature = "media"))]
     #[path = "native_surface_tests.rs"]
     mod native_surface;

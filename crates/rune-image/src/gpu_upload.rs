@@ -21,8 +21,8 @@ pub use dispatch::{
 };
 pub(crate) use dispatch::{
     BudgetTailPublish, dispatch_gpu_tail_level_for_pixels, dispatch_gpu_upload,
-    dispatch_gpu_upload_for_pixels, has_live_uploader, notify_slots_unpinned, on_budget_cleared,
-    publish_budget_tails_on_decode, schedule_tail_publish_or_defer,
+    dispatch_gpu_upload_for_pixels, has_live_uploader, live_uploaders, notify_slots_unpinned, on_budget_cleared,
+    publish_budget_tails_on_decode, schedule_tail_publish_or_defer, state_epoch,
     start_budget_heads_after_decode,
 };
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -219,6 +219,8 @@ struct GpuResidentInner {
     /// Target device awaiting an async `with_gpu_only(true)` reload before GPU upload.
     pending_reload: PendingReload,
     pins: Vec<(u64, u32)>,
+    /// Live [`crate::ImageHold`]s. They pin the slot on every device.
+    holds: u32,
 }
 
 /// Per-image off-UI-thread GPU residency slot, shared by [`State`] and [`crate::Pixels`].

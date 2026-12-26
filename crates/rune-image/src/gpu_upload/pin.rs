@@ -6,6 +6,9 @@
 //! atomically without ever nesting the worker and slot mutexes. A `has_pins` atomic mirror keeps
 //! the unpinned fast path lock-free.
 //!
+//! A [`crate::ImageHold`] is a pin on every device, so that what was warmed is not evicted before
+//! it is drawn. `has_pins` covers holds too.
+//!
 //! Each `ImageAtlas` pins a visible slot at most once per `device_key` and unpins it at most once
 //! when it leaves the frame, is cleared, switches GPU devices, or the atlas drops.
 
@@ -74,7 +77,24 @@ impl GpuResidentSlot {
         } else {
             debug_assert!(false, "GpuResidentSlot::unpin_for_device underflow");
         }
-        self.has_pins.store(!inner.pins.is_empty(), Ordering::Release);
+        self.has_pins.store(!inner.pins.is_empty() || inner.holds > 0, Ordering::Release);
+    }
+
+    pub(crate) fn add_hold(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.holds = inner.holds.saturating_add(1);
+        self.has_pins.store(true, Ordering::Release);
+    }
+
+    /// Ends one hold. Returns the devices with a texture when it was the last one.
+    pub(crate) fn release_hold(&self) -> Vec<u64> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.holds = inner.holds.saturating_sub(1);
+        self.has_pins.store(!inner.pins.is_empty() || inner.holds > 0, Ordering::Release);
+        if inner.holds > 0 {
+            return Vec::new();
+        }
+        inner.entries.iter().map(|e| e.device_key).collect()
     }
 
     /// Lock-free hint indicating whether any device currently holds a pin on this slot.
@@ -84,18 +104,18 @@ impl GpuResidentSlot {
         self.has_pins.load(Ordering::Acquire)
     }
 
-    /// Whether at least one live atlas currently pins this slot on `device_key`.
+    /// Whether a hold, or at least one live atlas on `device_key`, currently pins this slot.
     #[doc(hidden)]
     pub fn is_pinned_for_device(&self, device_key: u64) -> bool {
         if !self.has_pins.load(Ordering::Acquire) {
             return false;
         }
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.pins.iter().any(|&(k, n)| k == device_key && n > 0)
+        inner.holds > 0 || inner.pins.iter().any(|&(k, n)| k == device_key && n > 0)
     }
 
     /// Evicts any published GPU head handle for `device_key` only when `device_key` has `0` active
-    /// pins, dropping evicted handles strictly outside the slot mutex.
+    /// pins and the slot no hold, dropping evicted handles strictly outside the slot mutex.
     ///
     /// Returns `true` when `device_key` was unpinned (eviction proceeded, or no handle was
     /// present) and `false` when a pin on `device_key` prevented eviction.
@@ -105,7 +125,7 @@ impl GpuResidentSlot {
         let mut dead_tails = Vec::new();
         let evicted = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if inner.pins.iter().any(|&(k, n)| k == device_key && n > 0) {
+            if inner.holds > 0 || inner.pins.iter().any(|&(k, n)| k == device_key && n > 0) {
                 false
             } else {
                 inner.in_flight.retain(|&(k, _)| k != device_key);

@@ -439,6 +439,16 @@ pub(crate) mod image {
     use super::super::runtime_disabled_error_ref;
     use crate::{ColorGamut, CopyPixels, FrameRgba, ImageError, ImageId, Pixels};
 
+    #[must_use = "the image is let go when the hold is dropped"]
+    pub struct ImageHold;
+
+    impl ImageHold {
+        #[inline]
+        pub fn is_resident(&self) -> bool {
+            false
+        }
+    }
+
     #[derive(Clone)]
     pub struct Image(Pixels);
 
@@ -524,6 +534,11 @@ pub(crate) mod image {
 
         #[inline]
         pub fn warm(&self) {}
+
+        #[inline]
+        pub fn hold(&self) -> ImageHold {
+            ImageHold
+        }
 
         #[inline]
         pub fn is_resident(&self) -> bool {

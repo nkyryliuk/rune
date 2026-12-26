@@ -119,7 +119,7 @@ fn uploader_filter_for_epoch(_epoch: u64) -> UploaderFilter {
 }
 
 #[inline]
-fn state_epoch(_state: &State) -> u64 {
+pub(crate) fn state_epoch(_state: &State) -> u64 {
     #[cfg(all(any(test, feature = "test-hooks"), not(all(target_arch = "wasm32", target_os = "unknown"))))]
     {
         _state.test_gpu_epoch

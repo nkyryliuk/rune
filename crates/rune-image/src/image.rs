@@ -20,6 +20,8 @@ use crate::ColorGamut;
 use crate::{DecodeFailure, Decoded, DecodedSlot, ImageError, ImageId, ImageLimits, State};
 
 mod finish;
+mod hold;
+pub use hold::ImageHold;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use finish::{FailCloseGuard, PendingPixels, PendingReady, fail_close_notify_all, fail_close_prepare, fail_close_state};
 
