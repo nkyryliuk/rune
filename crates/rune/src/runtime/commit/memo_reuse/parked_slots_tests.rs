@@ -4,7 +4,7 @@
 
 use super::MIN_PARK_LEN;
 use super::tests::{TabState, step_both, tab_view};
-use crate::{Cx, El, Env, Runtime, TextEdit, TextStyle, col, el, memo, text_input};
+use crate::{Cx, El, Env, Runtime, TextEdit, TextStyle, col, el, memo, row, text_input};
 
 #[test]
 fn parked_slots_stay_resident_across_unrelated_commits_warm_unpark_and_evict() {
@@ -380,4 +380,50 @@ fn warm_tab_switch_reuses_slots_and_headers_without_slot_growth() {
     }
     assert_eq!(rt_m.commit.memo_reuse.parked.splice_count(), splices0 + 4);
     assert_eq!(rt_m.commit.memo_reuse.parked.core_reuse_count(), reuses0 + 4);
+}
+
+/// A window at rest releases its parked subtrees between commits, so no delta tells paint that
+/// their slots are empty, and one of the two buffers of links that it swaps still has them.
+#[test]
+fn paint_goes_on_after_rest_releases_parked_subtrees() {
+    // Beside enough others that the emptied slots are too few to close the gaps.
+    fn view(s: &TabState, cx: &mut Cx<TabState>) -> El {
+        let others = (0..300usize).map(|n| el().size(1.0, 1.0).key(format!("other-{n}")));
+        col().w_full().h_full().child(tab_view(s, cx).h(300.0)).child(row().key("others").children(others))
+    }
+    let init = |use_memo| TabState { use_memo, active_tab: 0, tab_outer_ver: 0, tick: 0, inert: false };
+    let mut rt_m = Runtime::new(init(true), view, (480.0, 360.0), Env::new(true, 1.0));
+    let mut rt_f = Runtime::new(init(false), view, (480.0, 360.0), Env::new(true, 1.0));
+    let switch_to = |tab| {
+        move |rt: &mut Runtime<TabState>| {
+            rt.update(|s, tx| {
+                tx.instant();
+                s.active_tab = tab;
+            });
+        }
+    };
+    let tick = |rt: &mut Runtime<TabState>| rt.update(|s, _| s.tick += 1);
+    step_both(&mut rt_m, &mut rt_f, 0.0, "mount-tab-0", |_| {});
+    step_both(&mut rt_m, &mut rt_f, 1.0 / 60.0, "switch-to-tab-1", switch_to(1));
+    for _ in 0..3 {
+        step_both(&mut rt_m, &mut rt_f, 1.0 / 60.0, "tick-while-parked", tick);
+    }
+    assert_eq!(rt_m.commit.memo_reuse.parked.len(), 1);
+
+    rt_m.rest();
+    rt_f.rest();
+    assert_eq!((rt_m.commit.memo_reuse.parked.len(), rt_m.tree.parked_count()), (0, 0));
+    let slots = rt_m.tree.slot_cap();
+    assert!(slots > rt_m.tree.live_len(), "the parked tab leaves empty slots");
+
+    // The first frame fills one buffer, and the second one compares the other.
+    for _ in 0..3 {
+        step_both(&mut rt_m, &mut rt_f, 1.0 / 60.0, "tick-after-rest", tick);
+    }
+    assert_eq!(rt_m.tree.slot_cap(), slots, "nothing moved to other slots");
+    // The emptied slots are used again.
+    step_both(&mut rt_m, &mut rt_f, 1.0 / 60.0, "switch-back-to-tab-0", switch_to(0));
+    for _ in 0..3 {
+        step_both(&mut rt_m, &mut rt_f, 1.0 / 60.0, "tick-on-tab-0", tick);
+    }
 }

@@ -151,11 +151,11 @@ impl PendingTopo {
     fn try_patch(
         &self,
         cur_topo: &mut Vec<SlotTopo>,
-        src: &[SlotTopo],
-        cap: usize,
+        tree: &TreeState,
         base_gen: u64,
         nodes_gen: u64,
     ) -> bool {
+        let (src, cap) = (tree.topo(), tree.slot_cap());
         let (a, b): (&[u32], &[u32]) = if self.cur.valid
             && self.cur.from_gen == base_gen
             && self.cur.to_gen == nodes_gen
@@ -184,11 +184,8 @@ impl PendingTopo {
             if cur_topo.len() != cap {
                 return false;
             }
-            debug_assert_eq!(
-                cur_topo.as_slice(),
-                src,
-                "paint keep: unchanged cur_topo diverged from tree.topo()",
-            );
+            #[cfg(debug_assertions)]
+            debug_check_topo(cur_topo, tree, "unchanged");
             return true;
         }
         if total > MAX_PENDING_TOPO_SLOTS || (cap > 64 && total > cap / 4) {
@@ -201,11 +198,8 @@ impl PendingTopo {
                 cur_topo[idx] = src[idx];
             }
         }
-        debug_assert_eq!(
-            cur_topo.as_slice(),
-            src,
-            "paint keep: patched cur_topo diverged from tree.topo()",
-        );
+        #[cfg(debug_assertions)]
+        debug_check_topo(cur_topo, tree, "patched");
         true
     }
 
@@ -224,6 +218,24 @@ impl PendingTopo {
         {
             self.prev.clear();
         }
+    }
+}
+
+/// Checks that `cur_topo` has the links of `tree` for every live and every parked slot.
+///
+/// A slot that is neither may keep old links: `TreeState::free_parked_slot` releases parked
+/// subtrees between commits, as when a window rests, so no delta names them. Paint only looks up
+/// slots that were live in the frame the links are from, and a slot that is used again comes in
+/// the delta of the commit that does so.
+#[cfg(debug_assertions)]
+fn debug_check_topo(cur_topo: &[SlotTopo], tree: &TreeState, how: &str) {
+    let src = tree.topo();
+    assert_eq!(cur_topo.len(), src.len(), "paint keep: {how} cur_topo has another length");
+    for (slot, (cur, src)) in cur_topo.iter().zip(src).enumerate() {
+        assert!(
+            cur == src || !(tree.is_alive(slot) || tree.is_parked(slot)),
+            "paint keep: {how} cur_topo diverged from tree.topo() at slot {slot}: {cur:?}, not {src:?}",
+        );
     }
 }
 
@@ -575,7 +587,7 @@ pub(super) fn sync_cur_topo(k: &mut PaintKeep, tree: &TreeState, nodes_gen: u64)
     let cap = tree.slot_cap();
     if src.len() == cap
         && let Some(base_gen) = k.cur_topo_gen
-        && k.pending_topo.try_patch(&mut k.cur_topo, src, cap, base_gen, nodes_gen)
+        && k.pending_topo.try_patch(&mut k.cur_topo, tree, base_gen, nodes_gen)
     {
         k.cur_topo_gen = Some(nodes_gen);
         #[cfg(test)]

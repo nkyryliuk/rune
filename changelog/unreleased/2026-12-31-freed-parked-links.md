@@ -1,0 +1,1 @@
+- A debug build no longer panics with "unchanged cur_topo diverged from tree.topo()" when a window is drawn again after it rested and released a parked subtree. The check now leaves out slots that are neither live nor parked, whose links paint never reads. Release builds drew correctly and don't change.
